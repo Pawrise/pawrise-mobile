@@ -2,6 +2,10 @@ import Foundation
 import Observation
 
 /// État et règles du parcours « Ajouter un chien » : 9 étapes de profil, puis association du collier.
+///
+/// Le chien est enregistré à la fin du récapitulatif (« Continuer »), avant le collier, comme sur Android et
+/// comme le prévoit le contrat (`POST /pets` « à la fin du récapitulatif », puis `PUT /pets/{id}/collar`) :
+/// la saisie et la photo ne sont pas perdues si l'utilisateur s'arrête avant d'avoir son collier.
 @MainActor
 @Observable
 final class AddDogFlowModel {
@@ -63,8 +67,12 @@ final class AddDogFlowModel {
     private(set) var collar: Collar?
     private(set) var isSaving = false
     /// Identifiant du brouillon : le même à chaque essai, pour ne pas créer deux fois le chien sur l'API-CORE.
-    let draftID = UUID()
+    let draftID: UUID
     private(set) var saveError: String?
+    /// Profil enregistré (fin du récapitulatif) : le chien existe, avec ou sans collier.
+    private(set) var isProfileSaved = false
+    /// Association du collier d'un chien déjà enregistré (reprise depuis Santé ou au lancement) : pas d'étapes de profil.
+    let isResumingCollar: Bool
 
     private let now: () -> Date
     private let calendar: Calendar
@@ -72,6 +80,28 @@ final class AddDogFlowModel {
     init(now: @escaping () -> Date = { .now }, calendar: Calendar = .current) {
         self.now = now
         self.calendar = calendar
+        draftID = UUID()
+        isResumingCollar = false
+    }
+
+    /// Reprend l'association du collier d'un chien enregistré sans collier (A17 à A20).
+    init(resumingCollarFor dog: Dog, now: @escaping () -> Date = { .now }, calendar: Calendar = .current) {
+        self.now = now
+        self.calendar = calendar
+        draftID = dog.id
+        isResumingCollar = true
+        isProfileSaved = true
+        phase = .collarIntro
+        step = .summary
+        photo = dog.photo
+        name = dog.name
+        birthDate = dog.birthDate
+        sex = dog.sex
+        selectedBreed = dog.breed
+        breedQuery = dog.breed
+        weightText = dog.weightKg.map { $0.formatted(.number.precision(.fractionLength(0...1)).locale(Self.frenchLocale)) } ?? ""
+        heightText = dog.heightCm.map(String.init) ?? ""
+        medicalNotes = dog.medicalNotes ?? ""
     }
 
     // MARK: Valeurs dérivées
@@ -154,10 +184,8 @@ final class AddDogFlowModel {
     // MARK: Actions profil
 
     func advance() {
-        guard phase == .profile, canAdvance else { return }
-        if step == .summary {
-            phase = .collarIntro
-        } else if isEditingFromSummary {
+        guard phase == .profile, canAdvance, step != .summary else { return }
+        if isEditingFromSummary {
             isEditingFromSummary = false
             step = .summary
         } else if let next = Step(rawValue: step.rawValue + 1) {
@@ -175,7 +203,9 @@ final class AddDogFlowModel {
     var canGoBack: Bool {
         switch phase {
         case .profile: step != .photo
-        case .collarIntro, .scan, .manual, .activating, .success: true
+        // Reprise du collier : pas de profil derrière, « Retour » ferme comme la croix.
+        case .collarIntro: !isResumingCollar
+        case .scan, .manual, .activating, .success: true
         }
     }
 
@@ -286,6 +316,58 @@ final class AddDogFlowModel {
 
     // MARK: Création du chien
 
+    /// « Continuer » du récapitulatif (A16) : enregistre le chien (création, ou mise à jour après un retour
+    /// depuis le collier) et sa photo, puis ouvre l'association du collier.
+    func completeProfile(using store: DogStore) async {
+        guard phase == .profile, step == .summary, !isSaving else { return }
+        isSaving = true
+        saveError = nil
+        defer { isSaving = false }
+        do {
+            try await store.saveProfile(makeDraft())
+            isProfileSaved = true
+            phase = .collarIntro
+        } catch {
+            saveError = Self.profileSaveMessage(for: error)
+        }
+    }
+
+    /// Messages d'échec de l'enregistrement du profil, mêmes cas que l'app Android.
+    static func profileSaveMessage(for error: Error) -> String {
+        if let api = error as? APIError {
+            if api.fieldErrors.contains(where: { $0.code == "BIRTH_DATE_IN_FUTURE" }) {
+                return "La date de naissance ne peut pas être dans le futur."
+            }
+            if api.fieldErrors.contains(where: { $0.code == "UNKNOWN_BREED" }) {
+                return "Cette race n'est plus proposée. Choisissez-en une autre."
+            }
+        }
+        if case .network = error as? APIError {
+            return "Connexion impossible. Vérifiez votre réseau et réessayez."
+        }
+        if error is URLError {
+            return "Connexion impossible. Vérifiez votre réseau et réessayez."
+        }
+        return "Le profil n’a pas pu être enregistré. Réessayez."
+    }
+
+    /// Parcours quitté (croix) après l'enregistrement du profil : le chien existe déjà, il rejoint le compte
+    /// sans collier (association reprise depuis Santé ou au prochain lancement).
+    func keepWithoutCollar(in store: DogStore) async -> Bool {
+        guard isProfileSaved, !isResumingCollar, isNameValid else { return false }
+        activationCancelled()
+        do {
+            try await store.add(makeDraft())
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func activationCancelled() {
+        if phase == .activating { phase = .collarIntro }
+    }
+
     /// Chien complet, disponible une fois le collier activé.
     func makeDog() -> Dog? {
         guard let collar else { return nil }
@@ -317,7 +399,11 @@ final class AddDogFlowModel {
         saveError = nil
         defer { isSaving = false }
         do {
-            try await store.add(dog)
+            if isResumingCollar {
+                try await store.update(dog)
+            } else {
+                try await store.add(dog)
+            }
             return true
         } catch {
             saveError = "Le profil n’a pas pu être enregistré. Réessayez."

@@ -169,6 +169,7 @@ internal fun SettingsScreen(
                         "démonstration. Choisissez « Anomalie » pour voir comment une mesure inhabituelle est signalée.",
                     style = pwText(12f, color = PwColors.TextMuted),
                 )
+                state.scenarioSyncError?.let { Text(it, style = pwText(12f, color = PwColors.StatusAlert)) }
             }
         }
         Spacer(Modifier.height(20.dp))

@@ -23,7 +23,10 @@ class FakePetRepository(var pets: List<Pet> = listOf(NALA)) : PetRepository {
     var breedsResult: ApiResult<List<Breed>>? = null
     var gate: CompletableDeferred<Unit>? = null
 
+    var scenarioResult: ApiResult<Unit>? = null
+
     val created = mutableListOf<NewPet>()
+    val updates = mutableListOf<Triple<String, NewPet, NewPet>>()
     val samplePhotos = mutableListOf<Pair<String, SamplePhoto>>()
     val uploadedPhotos = mutableListOf<Pair<String, PhotoFile>>()
     val breedQueries = mutableListOf<String>()
@@ -38,6 +41,14 @@ class FakePetRepository(var pets: List<Pet> = listOf(NALA)) : PetRepository {
         return createResult ?: ApiResult.Success(
             Pet("pet-new", pet.name.trim(), null, null, pet.birthDate, pet.sex, pet.breeds, pet.weightKg, pet.heightCm, pet.medicalNotes, null),
         ).also { pets = pets + it.value }
+    }
+
+    override suspend fun updatePet(petId: String, before: NewPet, after: NewPet): ApiResult<Pet?> {
+        if (before == after) return ApiResult.Success(null)
+        updates += Triple(petId, before, after)
+        val updated = pets.first { it.id == petId }.copy(name = after.name.trim(), sex = after.sex, breeds = after.breeds)
+        pets = pets.map { if (it.id == petId) updated else it }
+        return ApiResult.Success(updated)
     }
 
     override suspend fun setSamplePhoto(petId: String, sample: SamplePhoto): ApiResult<Pet> {
@@ -58,12 +69,14 @@ class FakePetRepository(var pets: List<Pet> = listOf(NALA)) : PetRepository {
     override suspend fun setCollar(petId: String, serialNumber: String): ApiResult<Collar> {
         collars += petId to serialNumber
         gate?.await()
-        return collarResult ?: ApiResult.Success(Collar(normalizeCollarCode(serialNumber), "C2", null, false))
+        return collarResult ?: ApiResult.Success(Collar(normalizeCollarCode(serialNumber), "C2", null, false)).also { ok ->
+            pets = pets.map { if (it.id == petId) it.copy(collarSerial = ok.value.serialNumber) else it }
+        }
     }
 
     override suspend fun setSimulatedScenario(petId: String, scenario: HealthScenario): ApiResult<Unit> {
         scenarios += petId to scenario
-        return ApiResult.Success(Unit)
+        return scenarioResult ?: ApiResult.Success(Unit)
     }
 
     companion object {

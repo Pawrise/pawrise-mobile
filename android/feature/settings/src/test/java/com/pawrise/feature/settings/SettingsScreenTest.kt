@@ -124,6 +124,16 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun `scenario non transmis au serveur - message comme iOS`() {
+        pets.scenarioResult = FakeAuthRepository.NETWORK_DOWN
+        launch()
+        tap("Anomalie")
+
+        assertEquals(HealthScenario.Anomaly, scenarios.scenario.value) // le changement local reste
+        see(SettingsViewModel.SCENARIO_SYNC_FAILED)
+    }
+
+    @Test
     fun `cgu pas encore publiees`() {
         launch()
         tap("Conditions d’utilisation")

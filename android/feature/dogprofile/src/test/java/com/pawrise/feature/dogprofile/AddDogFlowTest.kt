@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.pawrise.core.designsystem.theme.PawriseTheme
 import com.pawrise.core.network.ApiResult
@@ -290,6 +291,42 @@ class AddDogFlowTest {
         tap("Continuer")
 
         assertEquals("Nala", created?.name)
+    }
+
+    @Test
+    fun `retour au recapitulatif apres creation - meme chien mis a jour, pas de second POST`() {
+        var leftSaved = 0
+        compose.setContent {
+            PawriseTheme {
+                AddDogRoute(onLeave = { left++ }, onCreated = { created = it }, onLeaveSaved = { leftSaved++ }, viewModel = viewModel)
+            }
+        }
+        fillAll()
+        tap("Continuer")
+        assertEquals("pet-new", created?.petId)
+        // L'événement est consommé : revenir sur l'écran ne rouvre pas le collier tout seul.
+        assertNull(viewModel.state.value.created)
+
+        // Retour depuis le collier : le récapitulatif ; on corrige le nom, puis « Continuer ».
+        created = null
+        viewModel.edit(AddDogStep.Name)
+        compose.waitForIdle()
+        field("Nom du chien").performTextClearance()
+        type("Nom du chien", "Nalou")
+        next()
+        tap("Continuer")
+
+        assertEquals(1, pets.created.size)
+        val (petId, before, after) = pets.updates.single()
+        assertEquals("pet-new", petId)
+        assertEquals("Nala" to "Nalou", before.name to after.name)
+        assertEquals(1, pets.samplePhotos.size) // photo inchangée : pas renvoyée
+        assertEquals("Nalou", created?.name)
+
+        // Croix une fois le chien enregistré : il existe, on ne retourne pas à la découverte.
+        compose.onNodeWithContentDescription("Fermer").performClick()
+        assertEquals(1, leftSaved)
+        assertEquals(0, left)
     }
 
     @Test

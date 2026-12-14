@@ -102,6 +102,35 @@ class SignupFlowTest {
     }
 
     @Test
+    fun `chien enregistre - retour du collier au recapitulatif, croix vers la homepage sans collier`() {
+        signUp()
+        repeat(4) { compose.tap("Suivant") }
+        compose.tap("Connecter le collier")
+        compose.tap("Suivant") // photo facultative
+        compose.onNode(hasSetTextAction() and hasContentDescription("Nom du chien")).performTextInput("Nala")
+        compose.tap("Suivant")
+        compose.tap("Suivant")
+        compose.tap("Femelle")
+        repeat(5) { compose.tap("Suivant") }
+        compose.tap("Continuer")
+        compose.onNodeWithText("Connectons le collier de Nala").assertIsDisplayed()
+
+        // Retour (maquette) : le récapitulatif, le chien déjà créé n'est pas recréé.
+        compose.onNodeWithContentDescription("Retour").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Le profil de Nala").assertIsDisplayed()
+        compose.tap("Continuer")
+        compose.onNodeWithText("Connectons le collier de Nala").assertIsDisplayed()
+        assertEquals(1, (petRepository as FakePetRepository).created.size)
+
+        // Croix : le chien existe sans collier, l'app ouvre la homepage.
+        compose.onNodeWithContentDescription("Fermer").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("INDICATEURS").assertIsDisplayed()
+        assertEquals(emptyList<Pair<String, String>>(), petRepository.collars)
+    }
+
+    @Test
     fun `fermer l'ajout du chien pendant l'inscription revient a la decouverte`() {
         signUp()
         repeat(4) { compose.tap("Suivant") }

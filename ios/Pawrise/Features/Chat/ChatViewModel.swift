@@ -7,14 +7,19 @@ struct ChatMessage: Identifiable, Equatable, Sendable {
 
     let id: UUID
     let role: Role
+    /// Texte affiché (prénom du propriétaire déjà remplacé).
     let text: String
+    /// Texte renvoyé à l'assistant dans l'historique : celui reçu, avec l'emplacement `{prenom}`,
+    /// pour que le prénom ne quitte jamais le téléphone.
+    let historyText: String
     /// Réponse complète de l'assistant (sources, urgence, actions) ; `nil` pour un message du propriétaire.
     let response: AssistantResponse?
 
-    init(id: UUID = UUID(), role: Role, text: String, response: AssistantResponse? = nil) {
+    init(id: UUID = UUID(), role: Role, text: String, historyText: String? = nil, response: AssistantResponse? = nil) {
         self.id = id
         self.role = role
         self.text = text
+        self.historyText = historyText ?? text
         self.response = response
     }
 }
@@ -44,13 +49,21 @@ final class ChatViewModel {
 
     private let service: any AssistantService
     private let petRef: String
+    /// Prénom de l'utilisateur connecté, lu au moment d'afficher une réponse ; jamais envoyé.
+    @ObservationIgnored private let ownerFirstName: @MainActor () -> String?
     @ObservationIgnored private var turnTask: Task<Void, Never>?
     @ObservationIgnored private var activeTurnID: String?
 
-    init(petRef: String, service: any AssistantService, threadId: String = UUID().uuidString) {
+    init(
+        petRef: String,
+        service: any AssistantService,
+        threadId: String = UUID().uuidString,
+        ownerFirstName: @escaping @MainActor () -> String? = { nil }
+    ) {
         self.petRef = petRef
         self.service = service
         self.threadId = threadId
+        self.ownerFirstName = ownerFirstName
     }
 
     /// Les suggestions ne s'affichent qu'avant le premier message.
@@ -113,7 +126,8 @@ final class ChatViewModel {
             petRef: petRef,
             userMessage: userMessage,
             history: history(excludingPendingMessage: true),
-            alertContext: nil
+            alertContext: nil,
+            ownerNamePlaceholder: true
         )
         failure = nil
         statusText = nil
@@ -129,7 +143,7 @@ final class ChatViewModel {
         var previous = messages
         if excludingPendingMessage, previous.last?.role == .owner { previous.removeLast() }
         return previous.map { message in
-            AssistantTurn(role: message.role == .owner ? .owner : .assistant, content: message.text)
+            AssistantTurn(role: message.role == .owner ? .owner : .assistant, content: message.historyText)
         }
     }
 
@@ -142,13 +156,15 @@ final class ChatViewModel {
                 guard activeTurnID == request.turnId else { return }
                 switch event {
                 case let .status(text):
-                    statusText = text
+                    statusText = OwnerNamePlaceholder.fill(text, firstName: ownerFirstName())
                 case let .response(response):
                     // Captures d'écran : laisse l'indicateur de saisie visible un minimum de temps (0 par défaut).
                     let hold = Duration.seconds(Self.minimumResponseDelay) - (ContinuousClock.now - started)
                     if hold > .zero { try await Task.sleep(for: hold) }
                     guard activeTurnID == request.turnId else { return }
-                    messages.append(ChatMessage(role: .assistant, text: response.responseText, response: response))
+                    // La réponse arrive entière (un seul événement) : l'emplacement est remplacé sur le texte final.
+                    let shown = OwnerNamePlaceholder.fill(response.responseText, firstName: ownerFirstName())
+                    messages.append(ChatMessage(role: .assistant, text: shown, historyText: response.responseText, response: response))
                     receivedResponse = true
                 }
             }
@@ -181,7 +197,11 @@ final class ChatConversations {
 
     func conversation(for dog: Dog, environment: AppEnvironment) -> ChatViewModel {
         if let existing = byDog[dog.id] { return existing }
-        let model = ChatViewModel(petRef: environment.assistantPetRef(for: dog), service: environment.assistant)
+        let model = ChatViewModel(
+            petRef: environment.assistantPetRef(for: dog),
+            service: environment.assistant,
+            ownerFirstName: { [weak session = environment.session] in session?.user?.firstName }
+        )
         byDog[dog.id] = model
         return model
     }

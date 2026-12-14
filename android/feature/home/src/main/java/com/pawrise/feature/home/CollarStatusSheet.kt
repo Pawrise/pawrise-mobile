@@ -42,7 +42,7 @@ import com.pawrise.feature.home.ui.maquetteStyle
 
 /** Panneau « Collier » ouvert depuis la tuile batterie (Figma US-B 07). */
 @Composable
-internal fun CollarStatusSheet(pet: Pet, batteryPercent: Int, onClose: () -> Unit) {
+internal fun CollarStatusSheet(pet: Pet, batteryPercent: Int, onClose: () -> Unit, onPairCollar: () -> Unit = {}) {
     var showsReplaceInfo by remember { mutableStateOf(false) }
     val collar = pet.collar
     val caption = maquetteStyle(MaquetteFont.Inter, 12f, lineHeight = 1.35f, color = PwColors.TextMuted).copy(textAlign = TextAlign.Center)
@@ -63,11 +63,11 @@ internal fun CollarStatusSheet(pet: Pet, batteryPercent: Int, onClose: () -> Uni
             Modifier
                 .fillMaxWidth()
                 .background(PwColors.SurfaceElevated, RoundedCornerShape(16.dp))
-                .clickable(role = Role.Button) { showsReplaceInfo = true }
+                .clickable(role = Role.Button) { if (collar == null) onPairCollar() else showsReplaceInfo = true }
                 .padding(vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text("Remplacer le collier", style = maquetteStyle(MaquetteFont.Inter, 14f, lineHeight = 1.35f, color = PwColors.TextPrimary))
+            Text(if (collar == null) "Associer le collier" else "Remplacer le collier", style = maquetteStyle(MaquetteFont.Inter, 14f, lineHeight = 1.35f, color = PwColors.TextPrimary))
         }
     }
     if (showsReplaceInfo) {

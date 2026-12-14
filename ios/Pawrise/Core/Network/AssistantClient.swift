@@ -27,6 +27,8 @@ struct AssistantTurnRequest: Encodable, Sendable {
     let userMessage: String
     let history: [AssistantTurn]
     let alertContext: AssistantAlertContext?
+    /// L'app remplace `{prenom}` par le prénom de l'utilisateur, qui n'est jamais envoyé (`OwnerNamePlaceholder`).
+    var ownerNamePlaceholder = true
 }
 
 struct AssistantResponse: Decodable, Sendable, Equatable {

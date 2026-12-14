@@ -2,7 +2,9 @@ package com.pawrise.app
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.pawrise.core.auth.AuthRepository
 import com.pawrise.core.auth.SessionState
 import com.pawrise.core.auth.di.AuthBindings
@@ -49,6 +51,27 @@ class StartupWithDogTest {
 
     @Test
     fun `ouverture sur la homepage`() {
+        compose.onNodeWithText("INDICATEURS").assertIsDisplayed()
+    }
+}
+
+/** Relance avec un chien enregistré sans collier (parcours quitté avant le collier) : reprise du collier, comme iOS. */
+@HiltAndroidTest
+@UninstallModules(AuthBindings::class, PetBindings::class)
+@RunWith(RobolectricTestRunner::class)
+class StartupWithDogWithoutCollarTest {
+    @get:Rule(order = 0) val hilt = HiltAndroidRule(this)
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @BindValue @JvmField val repository: AuthRepository = FakeAuthRepository(SessionState.SignedIn)
+    @BindValue @JvmField val petRepository: PetRepository =
+        FakePetRepository(pets = listOf(FakePetRepository.NALA.copy(collarSerial = null)))
+
+    @Test
+    fun `reprise de l'association du collier, la croix mene a la homepage`() {
+        compose.onNodeWithText("Connectons le collier de Nala").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Fermer").performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("INDICATEURS").assertIsDisplayed()
     }
 }
