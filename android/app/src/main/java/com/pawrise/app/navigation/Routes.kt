@@ -17,5 +17,13 @@ import kotlinx.serialization.Serializable
 @Serializable data object AddDogFlow : NavKey
 @Serializable data object Home : NavKey
 
-/** US-A · 17-20 : association du collier du chien tout juste créé. [photo] : `PhotoChoice.encode()`. */
-@Serializable data class CollarPairing(val petId: String, val petName: String, val photo: String?) : NavKey
+/**
+ * US-A · 17-20 : association du collier d'un chien enregistré. [photo] : `PhotoChoice.encode()`.
+ * [fromProfile] : ouvert depuis le récapitulatif (« Retour » y ramène) ; sinon reprise depuis Santé ou au lancement.
+ */
+@Serializable data class CollarPairing(
+    val petId: String,
+    val petName: String,
+    val photo: String?,
+    val fromProfile: Boolean = false,
+) : NavKey

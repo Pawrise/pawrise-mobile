@@ -16,6 +16,10 @@ import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import retrofit2.HttpException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -81,6 +85,12 @@ class PhotoFile(val bytes: ByteArray, val mimeType: String)
 interface PetRepository {
     suspend fun listPets(): ApiResult<List<Pet>>
     suspend fun createPet(pet: NewPet): ApiResult<Pet>
+
+    /**
+     * `PATCH /pets/{petId}` avec les seuls champs qui ont changé entre [before] et [after] (retour au récapitulatif
+     * après l'enregistrement du chien, comme iOS). Rien n'a changé : pas d'appel.
+     */
+    suspend fun updatePet(petId: String, before: NewPet, after: NewPet): ApiResult<Pet?>
     suspend fun setSamplePhoto(petId: String, sample: SamplePhoto): ApiResult<Pet>
     suspend fun uploadPhoto(petId: String, photo: PhotoFile): ApiResult<Pet>
     suspend fun searchBreeds(query: String): ApiResult<List<Breed>>
@@ -111,6 +121,12 @@ class DefaultPetRepository @Inject constructor(private val api: PetApi, private 
         ).toDomain()
     }
 
+    override suspend fun updatePet(petId: String, before: NewPet, after: NewPet): ApiResult<Pet?> {
+        val body = petUpdate(before, after)
+        if (body.isEmpty()) return ApiResult.Success(null)
+        return apiCall(json) { api.updatePet(petId, body).toDomain() }
+    }
+
     override suspend fun setSamplePhoto(petId: String, sample: SamplePhoto) =
         apiCall(json) { api.setSamplePhoto(petId, SamplePhotoRequest(sample.key)).toDomain() }
 
@@ -134,6 +150,22 @@ class DefaultPetRepository @Inject constructor(private val api: PetApi, private 
 
     override suspend fun setCollar(petId: String, serialNumber: String): ApiResult<Collar> =
         apiCall(json) { api.setCollar(petId, SetCollarRequest(normalizeCollarCode(serialNumber))) }.map { it.toDomain() }
+}
+
+/**
+ * Corps du PATCH (convention 9) : champs modifiés seulement ; `null` efface date, taille et notes.
+ * `weightKg` ajoute une pesée et n'accepte pas `null` : un poids effacé n'est pas envoyé (même règle qu'iOS).
+ */
+fun petUpdate(before: NewPet, after: NewPet) = buildJsonObject {
+    if (after.name.trim() != before.name.trim()) put("name", JsonPrimitive(after.name.trim()))
+    if (after.birthDate != before.birthDate) put("birthDate", after.birthDate?.let { JsonPrimitive(it.toString()) } ?: JsonNull)
+    if (after.sex != before.sex) put("sex", JsonPrimitive(after.sex.wire))
+    if (after.breeds != before.breeds) put("breedCodes", JsonArray(after.breeds.map { JsonPrimitive(it.code) }))
+    if (after.weightKg != before.weightKg && after.weightKg != null) put("weightKg", JsonPrimitive(after.weightKg))
+    if (after.heightCm != before.heightCm) put("heightCm", after.heightCm?.let(::JsonPrimitive) ?: JsonNull)
+    val notesBefore = before.medicalNotes?.trim()?.takeIf { it.isNotEmpty() }
+    val notesAfter = after.medicalNotes?.trim()?.takeIf { it.isNotEmpty() }
+    if (notesAfter != notesBefore) put("medicalNotes", notesAfter?.let(::JsonPrimitive) ?: JsonNull)
 }
 
 /** Code collier normalisé comme côté serveur : majuscules, sans espaces (`PW-8A4F2C`). */

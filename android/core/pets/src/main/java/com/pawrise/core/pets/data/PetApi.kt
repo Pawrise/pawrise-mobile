@@ -4,7 +4,9 @@ import okhttp3.MultipartBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
+import kotlinx.serialization.json.JsonObject
 import retrofit2.http.Multipart
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Part
@@ -17,6 +19,10 @@ interface PetApi {
 
     @POST("pets")
     suspend fun createPet(@Body body: CreatePetRequest): PetDto
+
+    /** Convention 9 : seuls les champs envoyés changent, `null` efface (d'où un objet JSON construit à la main). */
+    @PATCH("pets/{petId}")
+    suspend fun updatePet(@Path("petId") petId: String, @Body body: JsonObject): PetDto
 
     @POST("pets/{petId}/photo")
     suspend fun setSamplePhoto(@Path("petId") petId: String, @Body body: SamplePhotoRequest): PetDto

@@ -85,9 +85,15 @@ class HealthHomeViewModel @Inject constructor(
         _state.update { it.copy(loadingPets = true, petsError = null) }
         viewModelScope.launch {
             when (val result = petRepository.listPets()) {
-                is ApiResult.Success -> _state.update { current ->
-                    val keep = current.selectedPetId?.takeIf { id -> result.value.any { it.id == id } }
-                    current.copy(pets = result.value, selectedPetId = keep ?: result.value.firstOrNull()?.id, loadingPets = false)
+                is ApiResult.Success -> {
+                    _state.update { current ->
+                        val keep = current.selectedPetId?.takeIf { id -> result.value.any { it.id == id } }
+                        current.copy(pets = result.value, selectedPetId = keep ?: result.value.firstOrNull()?.id, loadingPets = false)
+                    }
+                    // Comme iOS au chargement des chiens : le scénario affiché est renvoyé à l'API-CORE (il a pu
+                    // changer ailleurs, et un chien tout juste ajouté part de « normal »), sans message en cas d'échec.
+                    val scenario = scenarioStore.scenario.value
+                    result.value.forEach { pet -> launch { petRepository.setSimulatedScenario(pet.id, scenario) } }
                 }
                 is ApiResult.Failure -> _state.update {
                     it.copy(loadingPets = false, petsError = "Impossible de charger vos chiens. ${result.error.message()}")

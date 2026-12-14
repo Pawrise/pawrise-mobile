@@ -33,6 +33,26 @@ class PetRequestsTest {
         server.enqueue(MockResponse.Builder().code(code).addHeader("Content-Type", "application/json").body(body).build())
 
     @Test
+    fun `retour au recapitulatif - PATCH des seuls champs modifies, null pour effacer`() = runBlocking {
+        val before = NewPet("Nala", LocalDate.of(2023, 4, 12), Sex.Female, emptyList(), 28.5, 55.0, "Allergie")
+        val after = before.copy(name = "Nalou", birthDate = null, weightKg = null, heightCm = 56.0, medicalNotes = " ")
+        respond(200, PET)
+
+        repository.updatePet("3f6c2a1e-8b4d-4c1a-9f2e-1d2c3b4a5e6f", before, after)
+
+        val request = server.takeRequest()
+        assertEquals("PATCH", request.method)
+        assertEquals("/pets/3f6c2a1e-8b4d-4c1a-9f2e-1d2c3b4a5e6f", request.url.encodedPath)
+        assertEquals(
+            """{"name":"Nalou","birthDate":null,"heightCm":56.0,"medicalNotes":null}""",
+            request.body?.utf8(),
+        )
+        // Rien de modifié : aucun appel.
+        assertEquals(ApiResult.Success(null), repository.updatePet("x", before, before))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun `creation envoie le corps du contrat sans champs vides`() = runBlocking {
         respond(201, PET)
 
