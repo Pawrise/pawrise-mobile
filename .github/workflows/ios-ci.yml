@@ -144,14 +144,21 @@ jobs:
           # Simulateur neuf : à la 1re saisie, iOS affiche « Speed up your typing by sliding your finger… »
           # à la place du clavier, et les champs perdent le focus pendant les tests (49284354258, 49289108381).
           xcrun simctl spawn "${{ steps.sim.outputs.udid }}" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" defaults write com.apple.keyboard.preferences KeyboardContinuousPathEnabled -bool false
 
       - name: Tests (sans recompiler)
         run: |
           set -o pipefail
+          # Captures d'écran au lieu d'une vidéo par test : l'enregistrement vidéo charge le simulateur
+          # (3 cœurs), qui finit par ne plus répondre à XCUITest (kAXErrorIPCTimeout, 49298104327).
+          XCTESTRUN="${{ steps.products.outputs.xctestrun }}"
+          for target in $(plutil -convert json -o - "$XCTESTRUN" | jq -r 'keys[] | select(startswith("__") | not)'); do
+            plutil -replace "$target.PreferredScreenCaptureFormat" -string screenshots "$XCTESTRUN"
+          done
           # Pas de tests parallèles dans un lot : évite les clones du simulateur (démarrage en plus, mémoire).
           # Garde-fou : un test bloqué échoue au bout de 7 min au lieu de consommer tout le job.
           xcodebuild test-without-building \
-            -xctestrun "${{ steps.products.outputs.xctestrun }}" \
+            -xctestrun "$XCTESTRUN" \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -resultBundlePath "$RUNNER_TEMP/tests.xcresult" \
             -parallel-testing-enabled NO \
