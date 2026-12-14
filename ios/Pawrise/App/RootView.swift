@@ -27,15 +27,25 @@ private struct SignedInRoot: View {
     let user: AuthUser
     @Environment(AppEnvironment.self) private var environment
     @Environment(DogStore.self) private var dogs
+    /// Compte dont aucun chien n'a de collier (parcours quitté avant le collier) : l'association reprend
+    /// au lancement, une fois par session ; la croix mène aux onglets. Même règle que l'app Android.
+    @State private var collarResume: Dog?
+    @State private var collarResumeDecided = false
 
     var body: some View {
         Group {
             if !dogs.isLoaded {
                 LaunchView()
+            } else if let dog = collarResume {
+                AddDogFlowView(
+                    resumingCollarFor: dog,
+                    onFinish: { collarResume = nil },
+                    onClose: { collarResume = nil }
+                )
             } else if dogs.dogs.isEmpty {
                 if environment.onboarding.hasSeenLearnFlow(user.id) {
                     AddDogFlowView(
-                        onFinish: {},
+                        onFinish: { collarResumeDecided = true },
                         onClose: { environment.onboarding.setLearnFlowSeen(false, for: user.id) }
                     )
                 } else {
@@ -48,6 +58,13 @@ private struct SignedInRoot: View {
             }
         }
         .task(id: user.id) { await environment.loadDogs(for: user) }
+        .onChange(of: dogs.isLoaded, initial: true) { _, loaded in
+            guard loaded, !collarResumeDecided else { return }
+            collarResumeDecided = true
+            if !dogs.dogs.isEmpty, dogs.dogs.allSatisfy({ $0.collar == nil }) {
+                collarResume = dogs.dogs.first
+            }
+        }
     }
 }
 

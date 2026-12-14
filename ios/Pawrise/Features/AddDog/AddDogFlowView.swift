@@ -1,13 +1,21 @@
 import SwiftUI
 
 /// Profil du chien (Figma 08 à 16) puis association du collier (Figma 17 à 20).
-/// Le chien n’est ajouté au compte qu’à la toute fin, ce qui bascule `RootView` sur les onglets.
+/// Le chien est enregistré sur l'API-CORE à la fin du récapitulatif ; il n'entre dans la liste du compte
+/// (ce qui bascule `RootView` sur les onglets) qu'à la sortie du parcours, avec ou sans collier.
+/// Avec `resumingCollarFor`, seule l'association du collier d'un chien déjà enregistré est proposée.
 struct AddDogFlowView: View {
     let onFinish: () -> Void
     let onClose: () -> Void
 
     @Environment(AppEnvironment.self) private var environment
-    @State private var model = AddDogFlowModel()
+    @State private var model: AddDogFlowModel
+
+    init(resumingCollarFor dog: Dog? = nil, onFinish: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.onFinish = onFinish
+        self.onClose = onClose
+        _model = State(initialValue: dog.map { AddDogFlowModel(resumingCollarFor: $0) } ?? AddDogFlowModel())
+    }
     /// Activation en cours, annulée si l’utilisateur revient en arrière (A19).
     @State private var activation: Task<Void, Never>?
 
@@ -42,7 +50,7 @@ struct AddDogFlowView: View {
     private var header: some View {
         FlowHeader(
             onBack: backAction,
-            onClose: onClose
+            onClose: close
         ) {
             if model.phase == .profile {
                 StepProgressBar(total: AddDogFlowModel.Step.allCases.count, current: model.step.number)
@@ -64,7 +72,8 @@ struct AddDogFlowView: View {
                 model.goBack()
             }
         }
-        return model.phase == .profile ? onClose : nil
+        if model.phase == .profile || model.isResumingCollar { return close }
+        return nil
     }
 
     // MARK: Contenu
@@ -101,9 +110,15 @@ struct AddDogFlowView: View {
         Group {
             switch model.phase {
             case .profile:
-                Button(model.step == .summary ? "Continuer" : "Suivant") { model.advance() }
-                    .buttonStyle(.pawrisePrimary)
-                    .disabled(!model.canAdvance)
+                if model.step == .summary {
+                    Button("Continuer", action: completeProfile)
+                        .buttonStyle(.pawrisePrimary(loading: model.isSaving))
+                        .disabled(model.isSaving)
+                } else {
+                    Button("Suivant") { model.advance() }
+                        .buttonStyle(.pawrisePrimary)
+                        .disabled(!model.canAdvance)
+                }
             case .manual:
                 Button("Activer le collier") { activate(model.collarCode) }
                     .buttonStyle(.pawrisePrimary)
@@ -125,14 +140,34 @@ struct AddDogFlowView: View {
 
     // MARK: Actions
 
+    private func completeProfile() {
+        Task { await model.completeProfile(using: environment.dogs) }
+    }
+
+    /// Croix (et « Retour » à la première étape) : une fois le profil enregistré, le chien existe et rejoint
+    /// le compte sans collier, comme sur Android ; avant, retour à la découverte.
+    private func close() {
+        activation?.cancel()
+        guard model.isProfileSaved, !model.isResumingCollar else { return onClose() }
+        Task {
+            if await model.keepWithoutCollar(in: environment.dogs) {
+                environment.resyncHealthScenario()
+                onFinish()
+            } else {
+                onClose()
+            }
+        }
+    }
+
     private func activate(_ code: String) {
-        let existing = Set(environment.dogs.dogs.compactMap { $0.collar.map { Collar.normalize($0.code) } })
+        let existing = Set(environment.dogs.dogs.filter { $0.id != model.draftID }.compactMap { $0.collar.map { Collar.normalize($0.code) } })
         activation = Task { await model.activate(code: code, using: environment.collars, existingCodes: existing) }
     }
 
     private func finish() {
         Task {
             if await model.save(to: environment.dogs) {
+                environment.resyncHealthScenario()
                 onFinish()
             }
         }

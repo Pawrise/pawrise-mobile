@@ -56,11 +56,14 @@ final class DogStore {
     @ObservationIgnored private let retryDelay: (Int) -> Duration
     private var ownerID: UUID?
 
-    /// Chien créé sur l'API-CORE à l'activation du collier, pas encore ajouté à la liste (clé : id du brouillon).
+    /// Chien créé sur l'API-CORE à la fin du récapitulatif, pas encore ajouté à la liste (clé : id du brouillon) :
+    /// la liste ne change qu'à la sortie du parcours, qui bascule alors sur les onglets.
     private struct CreatedDraft {
         var pet: PetDTO
         var collar: CollarDTO?
         var dog: Dog
+        /// Dernière photo acceptée par l'API-CORE pour ce chien (`nil` : aucune encore).
+        var sentPhoto: Dog.Photo?
     }
 
     @ObservationIgnored private var createdDrafts: [Dog.ID: CreatedDraft] = [:]
@@ -161,11 +164,36 @@ final class DogStore {
         }
     }
 
-    /// Mode remote : crée le chien du brouillon (une seule fois) puis lui associe le collier.
-    /// Les erreurs du contrat sont traduites en `CollarActivationError` pour l'écran d'activation.
+    /// Fin du récapitulatif (A16) : en mode remote, crée le chien (une seule fois par brouillon, mis à jour
+    /// après un retour au récapitulatif) puis envoie sa photo. Un échec de la photo ne bloque pas : le chien
+    /// existe, la photo est renvoyée à la fin du parcours. Mode mock : rien à faire avant la fin du parcours.
+    func saveProfile(_ draft: Dog) async throws {
+        guard case let .remote(service) = backend else { return }
+        try await reportingSessionExpiry {
+            var created = try await self.ensureCreated(draft, service: service)
+            await self.sendPhotoIfNeeded(draft.photo, for: &created, service: service)
+            self.createdDrafts[draft.id] = created
+        }
+    }
+
+    /// Mode remote : associe le collier au chien, déjà enregistré (brouillon du parcours ou chien du compte
+    /// repris sans collier). Les erreurs du contrat sont traduites en `CollarActivationError`.
     func registerCollar(code: String, draft: Dog) async throws -> Collar {
         guard case let .remote(service) = backend else {
             throw CollarActivationError.unreachable
+        }
+        if let index = dogs.firstIndex(where: { $0.id == draft.id }) {
+            return try await reportingSessionExpiry {
+                let dto: CollarDTO
+                do {
+                    dto = try await service.setCollar(petID: PetMapping.petID(draft.id), serialNumber: code)
+                } catch {
+                    throw PetMapping.collarError(error)
+                }
+                let collar = PetMapping.collar(from: dto)
+                if self.dogs.indices.contains(index), self.dogs[index].id == draft.id { self.dogs[index].collar = collar }
+                return collar
+            }
         }
         return try await reportingSessionExpiry {
             var created = try await self.ensureCreated(draft, service: service)
@@ -268,7 +296,7 @@ final class DogStore {
         }
         let codes = try await resolveBreedCodes(draft.breed, service: service)
         let pet = try await service.createPet(PetMapping.createRequest(for: draft, breedCodes: codes))
-        let created = CreatedDraft(pet: pet, collar: nil, dog: draft)
+        let created = CreatedDraft(pet: pet, collar: nil, dog: draft, sentPhoto: nil)
         createdDrafts[draft.id] = created
         return created
     }
@@ -283,9 +311,7 @@ final class DogStore {
             }
             createdDrafts[dog.id] = created
         }
-        if let pet = try await sendPhoto(dog.photo, petID: created.pet.id, service: service) {
-            created.pet = pet
-        }
+        await sendPhotoIfNeeded(dog.photo, for: &created, service: service)
         let added = try PetMapping.dog(from: created.pet, collar: created.collar, samples: samplePhotos())
         createdDrafts[dog.id] = nil
         return added
@@ -319,6 +345,20 @@ final class DogStore {
         var result = try PetMapping.dog(from: pet, collar: collar, samples: samplePhotos())
         if collar == nil { result.collar = new.collar }
         return result
+    }
+
+    /// Photo du parcours, envoyée si elle a changé depuis le dernier envoi réussi. Un échec ne bloque pas
+    /// (comme Android) : le chien est enregistré, la photo reste modifiable plus tard.
+    private func sendPhotoIfNeeded(_ photo: Dog.Photo?, for created: inout CreatedDraft, service: PetService) async {
+        guard let photo, photo != created.sentPhoto else { return }
+        do {
+            if let pet = try await sendPhoto(photo, petID: created.pet.id, service: service) {
+                created.pet = pet
+            }
+            created.sentPhoto = photo
+        } catch APIError.sessionExpired {
+            await onSessionExpired?()
+        } catch {}
     }
 
     /// Photo d'exemple → clé `sample_N` (JSON) ; photo personnelle → multipart (déjà réduite par `DogPhotoCompressor`).
