@@ -163,7 +163,11 @@ jobs:
           echo "xctestrun=$(ls "$RUNNER_TEMP"/Products/*.xctestrun | head -1)" >> "$GITHUB_OUTPUT"
 
       - name: Attendre la fin du démarrage du simulateur
-        run: xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
+        run: |
+          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
+          # Simulateur neuf : à la 1re saisie, iOS affiche « Speed up your typing by sliding your finger… »
+          # à la place du clavier, et les champs perdent le focus pendant les tests (49284354258, 49289108381).
+          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 
       - name: Tests (sans recompiler)
         run: |
