@@ -1,5 +1,7 @@
 package com.pawrise.feature.home
 
+import com.pawrise.core.pets.Pet
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -74,7 +76,12 @@ import kotlinx.coroutines.launch
  * [onAskAssistant] : « ✦ Demander à Pawrise » (panneaux en alerte) → Chat IA avec la question.
  */
 @Composable
-fun HealthPanelHost(viewModel: HealthHomeViewModel, onAskAssistant: (String) -> Unit) {
+fun HealthPanelHost(
+    viewModel: HealthHomeViewModel,
+    onAskAssistant: (String) -> Unit,
+    /** Chien sans collier : « Associer le collier » reprend l'association (A17 à A20). */
+    onPairCollar: (Pet) -> Unit = {},
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val sheet = state.sheet
     // Contenu gardé pendant l'animation de sortie.
@@ -114,7 +121,10 @@ fun HealthPanelHost(viewModel: HealthHomeViewModel, onAskAssistant: (String) -> 
                         })
                     }
                     HealthSheet.Collar -> if (pet != null) {
-                        CollarStatusSheet(pet, snapshot?.batteryPercent ?: 100, onClose = close)
+                        CollarStatusSheet(pet, snapshot?.batteryPercent ?: 100, onClose = close, onPairCollar = {
+                            close()
+                            onPairCollar(pet)
+                        })
                     }
                     null -> Unit
                 }

@@ -14,6 +14,9 @@ import com.pawrise.core.pets.scenario.HealthScenario
 import com.pawrise.core.pets.scenario.HealthScenarioStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +50,8 @@ data class SettingsUiState(
     val privacyError: String? = null,
     val pets: List<Pet> = emptyList(),
     val scenario: HealthScenario = HealthScenario.Normal,
+    /** Scénario non transmis à l'API-CORE (le changement local reste), comme iOS. */
+    val scenarioSyncError: String? = null,
     val sendingVerification: Boolean = false,
     val verificationMessage: String? = null,
     val loggingOut: Boolean = false,
@@ -123,11 +128,26 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /** Change le scénario tout de suite dans l'app, puis côté serveur pour chaque chien (le chatbot lit ce dernier). */
+    private var scenarioSync: Job? = null
+
+    /**
+     * Change le scénario tout de suite dans l'app, puis côté serveur pour chaque chien du compte (le chatbot lit
+     * ce dernier). Comme iOS : la liste des chiens est relue si elle n'est pas encore chargée, et un échec est signalé.
+     */
     fun selectScenario(scenario: HealthScenario) {
+        if (scenario == _state.value.scenario) return
         scenarioStore.select(scenario)
-        val pets = _state.value.pets
-        viewModelScope.launch { pets.forEach { petRepository.setSimulatedScenario(it.id, scenario) } }
+        scenarioSync?.cancel()
+        _state.update { it.copy(scenarioSyncError = null) }
+        scenarioSync = viewModelScope.launch {
+            val pets = _state.value.pets.ifEmpty {
+                (petRepository.listPets() as? ApiResult.Success)?.value?.also { pets -> _state.update { it.copy(pets = pets) } }
+                    ?: return@launch _state.update { it.copy(scenarioSyncError = SCENARIO_SYNC_FAILED) }
+            }
+            val failed = pets.map { async { petRepository.setSimulatedScenario(it.id, scenario) } }.awaitAll()
+                .any { it is ApiResult.Failure }
+            if (failed) _state.update { it.copy(scenarioSyncError = SCENARIO_SYNC_FAILED) }
+        }
     }
 
     fun resendVerification() {
@@ -169,4 +189,8 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun clearDeleteError() = _state.update { it.copy(deleteError = null) }
+
+    companion object {
+        const val SCENARIO_SYNC_FAILED = "Scénario non transmis au serveur : l'assistant peut encore voir l'ancien."
+    }
 }

@@ -63,6 +63,11 @@ final class AppEnvironment {
         if dogs.isRemote, dogs.isLoaded { syncHealthScenario(reportingFailure: false) }
     }
 
+    /// Un chien vient d'être ajouté : il reçoit le scénario affiché (l'API-CORE part de « normal »).
+    func resyncHealthScenario() {
+        syncHealthScenario(reportingFailure: false)
+    }
+
     private func syncHealthScenario(reportingFailure: Bool) {
         guard dogs.isRemote else { return }
         scenarioSyncTask?.cancel()

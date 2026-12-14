@@ -35,10 +35,18 @@ import com.pawrise.core.pets.Sex
 fun AddDogRoute(
     onLeave: () -> Unit,
     onCreated: (CreatedDog) -> Unit,
+    /** Parcours quitté après l'enregistrement du chien : il existe, sans collier (comme iOS). */
+    onLeaveSaved: () -> Unit = onLeave,
     viewModel: AddDogViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    LaunchedEffect(state.created) { state.created?.let(onCreated) }
+    LaunchedEffect(state.created) {
+        state.created?.let {
+            viewModel.onCollarOpened()
+            onCreated(it)
+        }
+    }
+    val leave = { if (state.createdPetId != null) onLeaveSaved() else onLeave() }
     BackHandler(enabled = state.step != AddDogStep.Photo) { viewModel.back() }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -47,8 +55,8 @@ fun AddDogRoute(
     AddDogScreen(
         state = state,
         actions = AddDogActions(
-            onBack = { if (!viewModel.back()) onLeave() },
-            onClose = onLeave,
+            onBack = { if (!viewModel.back()) leave() },
+            onClose = leave,
             onNext = viewModel::next,
             onPickPhoto = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onSample = viewModel::onSample,

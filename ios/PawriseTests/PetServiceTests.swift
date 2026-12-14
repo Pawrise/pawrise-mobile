@@ -406,6 +406,95 @@ struct RemoteDogStoreTests {
         #expect(added.collar?.code == "PW-C28A4F")
     }
 
+    /// Comme Android et le contrat : le chien est créé à la fin du récapitulatif, sa photo envoyée tout de suite,
+    /// avant le collier ; un retour au récapitulatif met à jour le même chien (PATCH), sans second POST.
+    @Test func profileIsSavedBeforeCollarAndKeptWithoutCollar() async throws {
+        StubURLProtocol.start { request in
+            switch (request.method, request.url.path) {
+            case ("GET", "/v1/pets"): (200, #"{"items":[]}"#, json)
+            case ("GET", "/v1/breeds"): (200, #"{"items":[{"code":"beagle","name":"Beagle"}]}"#, json)
+            case ("POST", "/v1/pets"): (201, CoreFixtures.pet(name: "Rex", photoUrl: nil, collar: nil), json)
+            case ("PATCH", _): (200, CoreFixtures.pet(name: "Rexou", photoUrl: nil, photoSample: "sample_2", collar: nil), json)
+            case ("POST", _): (200, CoreFixtures.pet(name: "Rex", photoUrl: nil, photoSample: "sample_2", collar: nil), json)
+            default: (500, "", "text/plain")
+            }
+        }
+        let dogs = store(tokens: await CoreFixtures.tokens())
+        await dogs.load(for: user)
+
+        var draft = DogCatalog.nala
+        draft.id = UUID()
+        draft.name = "Rex"
+        draft.breed = "beagle"
+        draft.collar = nil
+        draft.photo = .local(CoreFixtures.samples[1])
+
+        try await dogs.saveProfile(draft)
+        #expect(dogs.dogs.isEmpty) // la liste ne change qu'à la sortie du parcours
+        #expect(StubURLProtocol.requests.contains { $0.method == "POST" && $0.url.path.hasSuffix("/photo") })
+
+        draft.name = "Rexou"
+        try await dogs.saveProfile(draft)
+        // Croix pendant l'association du collier : le chien rejoint le compte sans collier.
+        try await dogs.add(draft)
+
+        let requests = StubURLProtocol.requests
+        #expect(requests.filter { $0.method == "POST" && $0.url.path == "/v1/pets" }.count == 1)
+        #expect(requests.filter { $0.url.path.hasSuffix("/photo") }.count == 1)
+        let patch = try #require(requests.first { $0.method == "PATCH" })
+        #expect(CoreFixtures.json(patch.body) as NSDictionary == ["name": "Rexou"])
+        #expect(!requests.contains { $0.method == "PUT" })
+        #expect(dogs.dogs.count == 1)
+        #expect(dogs.selectedDog?.collar == nil)
+    }
+
+    @Test func photoFailureDoesNotBlockTheProfile() async throws {
+        StubURLProtocol.start { request in
+            switch (request.method, request.url.path) {
+            case ("GET", "/v1/pets"): (200, #"{"items":[]}"#, json)
+            case ("POST", "/v1/pets"): (201, CoreFixtures.pet(name: "Rex", photoUrl: nil, collar: nil), json)
+            case ("POST", _): (413, CoreFixtures.problem(413, "FILE_TOO_LARGE"), problemJSON)
+            default: (500, "", "text/plain")
+            }
+        }
+        let dogs = store(tokens: await CoreFixtures.tokens())
+        await dogs.load(for: user)
+        var draft = DogCatalog.nala
+        draft.id = UUID()
+        draft.breed = DogCatalog.unknownBreedChoice
+        draft.collar = nil
+        draft.photo = .local(CoreFixtures.samples[2])
+        try await dogs.saveProfile(draft)
+        try await dogs.add(draft)
+        #expect(dogs.dogs.count == 1)
+        // Photo renvoyée à la fin du parcours, puisqu'elle n'avait pas été acceptée.
+        #expect(StubURLProtocol.requests.filter { $0.url.path.hasSuffix("/photo") }.count == 2)
+    }
+
+    /// Chien du compte enregistré sans collier : l'association reprend sur ce chien, sans en créer un autre.
+    @Test func resumedCollarIsSetOnTheExistingDog() async throws {
+        StubURLProtocol.start { request in
+            switch (request.method, request.url.path) {
+            case ("GET", "/v1/pets"): (200, #"{"items":[\#(CoreFixtures.pet(collar: nil))]}"#, json)
+            case ("PUT", "/v1/pets/\(CoreFixtures.petID)/collar"): (200, CoreFixtures.collar, json)
+            default: (500, "", "text/plain")
+            }
+        }
+        let dogs = store(tokens: await CoreFixtures.tokens())
+        await dogs.load(for: user)
+        let dog = try #require(dogs.selectedDog)
+        #expect(dog.collar == nil)
+
+        let collar = try await dogs.registerCollar(code: "pw-c28a4f", draft: dog)
+        #expect(collar.code == "PW-C28A4F")
+        #expect(dogs.selectedDog?.collar?.code == "PW-C28A4F")
+        var paired = dog
+        paired.collar = collar
+        try await dogs.update(paired)
+        #expect(!StubURLProtocol.requests.contains { $0.method == "POST" || $0.method == "PATCH" })
+        #expect(StubURLProtocol.requests.filter { $0.method == "PUT" }.count == 1)
+    }
+
     @Test func scenarioIsSentForEveryDog() async throws {
         StubURLProtocol.start { request in
             switch request.method {

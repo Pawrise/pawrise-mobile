@@ -9,6 +9,7 @@ import androidx.compose.ui.res.painterResource
 import coil3.compose.AsyncImage
 import com.pawrise.core.designsystem.R
 import com.pawrise.core.designsystem.theme.PwColors
+import com.pawrise.core.pets.Pet
 import com.pawrise.core.pets.SamplePhoto
 
 /** Photos d'exemple embarquées (contrat : `sample_1` … `sample_4`). */
@@ -37,6 +38,10 @@ fun PhotoChoice.encode(): String? = when (this) {
     is PhotoChoice.Sample -> "sample:${sample.key}"
     is PhotoChoice.Own -> "uri:$uri"
 }
+
+/** Photo d'un chien déjà enregistré (reprise du collier) : la sienne, sinon la photo d'exemple choisie. */
+fun Pet.photoChoice(): PhotoChoice =
+    photoUrl?.let { PhotoChoice.Own(it) } ?: photoSample?.let { PhotoChoice.Sample(it) } ?: PhotoChoice.None
 
 fun decodePhotoChoice(value: String?): PhotoChoice = when {
     value == null -> PhotoChoice.None

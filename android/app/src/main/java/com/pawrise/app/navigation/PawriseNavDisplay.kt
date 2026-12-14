@@ -18,6 +18,7 @@ import com.pawrise.feature.collar.CollarPairingRoute
 import com.pawrise.feature.dogprofile.AddDogRoute
 import com.pawrise.feature.dogprofile.decodePhotoChoice
 import com.pawrise.feature.dogprofile.encode
+import com.pawrise.feature.dogprofile.photoChoice
 import com.pawrise.feature.onboarding.LearnFlowRoute
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -83,7 +84,10 @@ fun PawriseNavDisplay(
                 AddDogRoute(
                     // Pendant l'inscription : retour à la découverte. Compte repris sans chien : idem.
                     onLeave = { if (backStack.size > 1) backStack.removeLastOrNull() else backStack.replaceTop(LearnFlow) },
-                    onCreated = { dog -> backStack.resetTo(CollarPairing(dog.petId, dog.name, dog.photo.encode())) },
+                    // Chien enregistré : le collier s'ouvre par-dessus, « Retour » ramène au récapitulatif (maquette, iOS).
+                    onCreated = { dog -> backStack.add(CollarPairing(dog.petId, dog.name, dog.photo.encode(), fromProfile = true)) },
+                    // Croix après l'enregistrement : le chien existe, sans collier.
+                    onLeaveSaved = { backStack.resetTo(Home) },
                 )
             }
             entry<CollarPairing> { key ->
@@ -92,9 +96,15 @@ fun PawriseNavDisplay(
                     petName = key.petName,
                     photo = decodePhotoChoice(key.photo),
                     onDone = { backStack.resetTo(Home) },
+                    onBackFromIntro = { if (key.fromProfile) backStack.removeLastOrNull() else backStack.resetTo(Home) },
                 )
             }
-            entry<Home> { MainShell(onSignedOut = { backStack.resetTo(Welcome) }) }
+            entry<Home> {
+                MainShell(
+                    onSignedOut = { backStack.resetTo(Welcome) },
+                    onPairCollar = { pet -> backStack.add(CollarPairing(pet.id, pet.name, pet.photoChoice().encode())) },
+                )
+            }
         },
     )
 }

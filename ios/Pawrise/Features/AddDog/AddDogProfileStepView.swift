@@ -436,6 +436,11 @@ private struct SummaryStep: View {
                 RoundedRectangle(cornerRadius: 24)
                     .strokeBorder(Color.Pawrise.borderStrong, lineWidth: 1)
             }
+
+            // Échec de l'enregistrement (« Continuer ») : même bandeau que l'écran final du collier.
+            if let saveError = model.saveError {
+                ErrorBanner(message: saveError)
+            }
         }
     }
 

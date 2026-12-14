@@ -178,6 +178,8 @@ struct SignupView: View {
     /// Erreurs par champ renvoyées par le serveur (VALIDATION_FAILED), affichées sous le champ.
     @State private var serverErrors: [String: String] = [:]
     @FocusState private var focus: SignupForm.Field?
+    /// Le téléphone est un champ UIKit (`PhoneNumberField`) : son focus est suivi à part.
+    @State private var phoneFocused = false
 
     private func error(_ field: SignupForm.Field, server key: String) -> String? {
         touched.contains(field) ? (form.error(for: field) ?? serverErrors[key]) : serverErrors[key]
@@ -222,19 +224,17 @@ struct SignupView: View {
                                 .autocorrectionDisabled()
                                 .focused($focus, equals: .email)
                                 .submitLabel(.next)
-                                .onSubmit { focus = .phone }
+                                .onSubmit { phoneFocused = true }
                         }
                         LabeledField(label: "Téléphone", error: error(.phone, server: "phoneNumber"), fieldFont: Self.fieldFont, borderColor: Color.Pawrise.borderStrong) {
-                            TextField("", text: $form.phone, prompt: Text(verbatim: PhoneInput.placeholder))
-                                .textContentType(.telephoneNumber)
-                                .keyboardType(.phonePad)
-                                .focused($focus, equals: .phone)
-                                .accessibilityHint("Facultatif")
-                                // Mise en forme pendant la saisie (PhoneNumberKit, région FR par défaut).
-                                .onChange(of: form.phone) { _, value in
-                                    let formatted = PhoneInput.formatWhileTyping(value)
-                                    if formatted != value { form.phone = formatted }
-                                }
+                            // Mise en forme pendant la saisie (PhoneNumberKit, région FR par défaut), frappe par frappe :
+                            // voir `PhoneNumberField` (un `TextField` réécrit après coup perdait des chiffres).
+                            PhoneNumberField(
+                                text: $form.phone,
+                                isFocused: $phoneFocused,
+                                placeholder: PhoneInput.placeholder,
+                                onEndEditing: { touched.insert(.phone) }
+                            )
                         }
                         LabeledField(label: "Mot de passe", error: error(.password, server: "password"), fieldFont: Self.fieldFont, borderColor: Color.Pawrise.borderStrong) {
                             PasswordInput(
@@ -286,6 +286,7 @@ struct SignupView: View {
         }
         serverErrors = [:]
         focus = nil
+        phoneFocused = false
         isSubmitting = true
         errorMessage = nil
         let form = form

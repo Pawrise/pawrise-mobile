@@ -30,7 +30,13 @@ import kotlinx.coroutines.launch
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: TurnRole,
+    /** Texte affiché (prénom du propriétaire déjà remplacé). */
     val text: String,
+    /**
+     * Texte renvoyé à l'assistant dans l'historique : celui reçu, avec l'emplacement `{prenom}`,
+     * pour que le prénom ne quitte jamais le téléphone.
+     */
+    val historyText: String = text,
     /** Réponse complète de l'assistant (urgence…) ; `null` pour un message du propriétaire. */
     val response: AssistantResponse? = null,
 )
@@ -59,6 +65,8 @@ class ChatConversation(
     private val scope: CoroutineScope,
     /** Fil de la conversation ; un nouveau fil à chaque « Nouvelle conversation ». */
     threadId: String = UUID.randomUUID().toString(),
+    /** Prénom de l'utilisateur connecté, lu au moment d'afficher une réponse ; jamais envoyé. */
+    private val ownerFirstName: () -> String? = { null },
 ) {
     var threadId: String = threadId
         private set
@@ -116,6 +124,7 @@ class ChatConversation(
             petRef = petRef,
             userMessage = userMessage,
             history = history(),
+            ownerNamePlaceholder = true,
         )
         _state.update { it.copy(failure = null, statusText = null, isResponding = true) }
         activeTurnId = request.turnId
@@ -125,7 +134,7 @@ class ChatConversation(
     /** Historique envoyé : tours précédents uniquement (ni accueil, ni erreurs, ni message en cours). */
     private fun history(): List<AssistantTurn> {
         val previous = _state.value.messages.let { if (it.lastOrNull()?.role == TurnRole.Owner) it.dropLast(1) else it }
-        return previous.map { AssistantTurn(it.role, it.text) }
+        return previous.map { AssistantTurn(it.role, it.historyText) }
     }
 
     private suspend fun consume(request: AssistantTurnRequest) {
@@ -135,12 +144,20 @@ class ChatConversation(
             service.streamTurn(request).collect { event ->
                 if (activeTurnId != request.turnId) return@collect
                 when (event) {
-                    is AssistantEvent.Status -> _state.update { it.copy(statusText = event.text) }
+                    is AssistantEvent.Status -> _state.update {
+                        it.copy(statusText = OwnerNamePlaceholder.fill(event.text, ownerFirstName()))
+                    }
                     is AssistantEvent.Response -> {
                         received = true
-                        _state.update {
-                            it.copy(messages = it.messages + ChatMessage(role = TurnRole.Assistant, text = event.response.responseText, response = event.response))
-                        }
+                        // La réponse arrive entière (un seul événement) : l'emplacement est remplacé sur le texte final.
+                        val raw = event.response.responseText
+                        val message = ChatMessage(
+                            role = TurnRole.Assistant,
+                            text = OwnerNamePlaceholder.fill(raw, ownerFirstName()),
+                            historyText = raw,
+                            response = event.response,
+                        )
+                        _state.update { it.copy(messages = it.messages + message) }
                     }
                 }
             }
@@ -188,7 +205,9 @@ class ChatViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, authRepository.user.value?.firstName?.trim()?.takeIf(String::isNotEmpty))
 
     fun conversation(petId: String): ChatConversation =
-        conversations.getOrPut(petId) { ChatConversation(config.petRef(petId), service, viewModelScope) }
+        conversations.getOrPut(petId) {
+            ChatConversation(config.petRef(petId), service, viewModelScope, ownerFirstName = { ownerFirstName.value })
+        }
 
     fun cancelAll() {
         conversations.values.forEach { it.cancel() }

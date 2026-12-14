@@ -51,6 +51,9 @@ data class AddDogUiState(
     val photoError: String? = null,
     val saving: Boolean = false,
     val saveError: String? = null,
+    /** Chien enregistré (fin du récapitulatif) : présent dès le premier « Continuer » réussi. */
+    val createdPetId: String? = null,
+    /** Événement : ouvrir l'association du collier (consommé par [AddDogViewModel.onCollarOpened]). */
     val created: CreatedDog? = null,
 ) {
     val dogName: String get() = name.trim().ifEmpty { "votre chien" }
@@ -70,7 +73,11 @@ data class AddDogUiState(
 /** Chien créé, transmis à l'association du collier (17-20). [photo] : clé d'exemple ou URI locale. */
 data class CreatedDog(val petId: String, val name: String, val photo: PhotoChoice)
 
-/** US-A · 08-16 Profil du chien (`POST /pets`, `POST /pets/{id}/photo`, `GET /breeds`). */
+/**
+ * US-A · 08-16 Profil du chien (`POST /pets`, `POST /pets/{id}/photo`, `GET /breeds`).
+ * Le chien est créé à la fin du récapitulatif (contrat), avant le collier ; un retour depuis le collier ramène
+ * au récapitulatif et « Continuer » met à jour le même chien (`PATCH /pets/{id}`), comme iOS.
+ */
 @HiltViewModel
 class AddDogViewModel @Inject constructor(
     private val petRepository: PetRepository,
@@ -81,6 +88,13 @@ class AddDogViewModel @Inject constructor(
     val state: StateFlow<AddDogUiState> = _state.asStateFlow()
     private var breedSearch: Job? = null
     private var editingFromSummary = false
+
+    /** Profil tel qu'enregistré sur l'API-CORE (base du PATCH) et dernière photo acceptée. */
+    private var savedPet: NewPet? = null
+    private var sentPhoto: PhotoChoice = PhotoChoice.None
+
+    /** L'association du collier est ouverte : l'événement [AddDogUiState.created] est consommé. */
+    fun onCollarOpened() = _state.update { it.copy(created = null) }
 
     fun onSample(sample: SamplePhoto) = _state.update { it.copy(photo = PhotoChoice.Sample(sample), photoError = null) }
     fun onOwnPhoto(uri: String) = _state.update { it.copy(photo = PhotoChoice.Own(uri), photoError = null) }
@@ -163,25 +177,38 @@ class AddDogViewModel @Inject constructor(
         )
         _state.update { it.copy(saving = true, saveError = null) }
         viewModelScope.launch {
-            when (val result = petRepository.createPet(newPet)) {
-                is ApiResult.Failure -> _state.update { it.copy(saving = false, saveError = result.error.saveMessage()) }
+            val existing = s.createdPetId
+            val saved: ApiResult<String> = if (existing == null) {
+                when (val result = petRepository.createPet(newPet)) {
+                    is ApiResult.Success -> ApiResult.Success(result.value.id)
+                    is ApiResult.Failure -> result
+                }
+            } else {
+                when (val result = petRepository.updatePet(existing, savedPet ?: newPet, newPet)) {
+                    is ApiResult.Success -> ApiResult.Success(existing)
+                    is ApiResult.Failure -> result
+                }
+            }
+            when (saved) {
+                is ApiResult.Failure -> _state.update { it.copy(saving = false, saveError = saved.error.saveMessage()) }
                 is ApiResult.Success -> {
-                    val pet = result.value
-                    // Le chien existe : un échec de photo ne bloque pas l'association du collier
-                    // (photo modifiable plus tard depuis la fiche du chien, US-14).
-                    sendPhoto(pet.id, s.photo)
-                    _state.update { it.copy(saving = false, created = CreatedDog(pet.id, pet.name, s.photo)) }
+                    savedPet = newPet
+                    // Le chien existe : un échec de photo ne bloque pas l'association du collier (comme iOS) ;
+                    // la photo est renvoyée au prochain « Continuer ».
+                    if (s.photo != sentPhoto && sendPhoto(saved.value, s.photo)) sentPhoto = s.photo
+                    _state.update {
+                        it.copy(saving = false, createdPetId = saved.value, created = CreatedDog(saved.value, newPet.name.trim(), s.photo))
+                    }
                 }
             }
         }
     }
 
-    private suspend fun sendPhoto(petId: String, photo: PhotoChoice) {
-        when (photo) {
-            PhotoChoice.None -> Unit
-            is PhotoChoice.Sample -> petRepository.setSamplePhoto(petId, photo.sample)
-            is PhotoChoice.Own -> photoLoader.load(photo.uri)?.let { petRepository.uploadPhoto(petId, it) }
-        }
+    /** `true` si la photo est acceptée (ou s'il n'y en a pas). */
+    private suspend fun sendPhoto(petId: String, photo: PhotoChoice): Boolean = when (photo) {
+        PhotoChoice.None -> true
+        is PhotoChoice.Sample -> petRepository.setSamplePhoto(petId, photo.sample) is ApiResult.Success
+        is PhotoChoice.Own -> photoLoader.load(photo.uri)?.let { petRepository.uploadPhoto(petId, it) is ApiResult.Success } ?: false
     }
 
     /** Vérifie tout de suite qu'une photo de la galerie est utilisable. */

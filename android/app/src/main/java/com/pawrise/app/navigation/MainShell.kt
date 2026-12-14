@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pawrise.core.designsystem.theme.PwColors
+import com.pawrise.core.pets.Pet
 import com.pawrise.feature.chat.ChatRoute
 import com.pawrise.feature.home.HealthHomeRoute
 import com.pawrise.feature.home.HealthPanelHost
@@ -74,7 +75,7 @@ enum class MainTab(val title: String, val icon: ImageVector) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MainShell(onSignedOut: () -> Unit) {
+fun MainShell(onSignedOut: () -> Unit, onPairCollar: (Pet) -> Unit = {}) {
     var tab by rememberSaveable { mutableStateOf(MainTab.Health) }
     // Question envoyée au Chat IA depuis un panneau d'indicateur (« Demander à Pawrise »).
     var pendingQuestion by rememberSaveable { mutableStateOf<String?>(null) }
@@ -116,10 +117,14 @@ fun MainShell(onSignedOut: () -> Unit) {
             }
         }
         if (tab == MainTab.Health) {
-            HealthPanelHost(health, onAskAssistant = { question ->
-                pendingQuestion = question
-                tab = MainTab.Chat
-            })
+            HealthPanelHost(
+                health,
+                onAskAssistant = { question ->
+                    pendingQuestion = question
+                    tab = MainTab.Chat
+                },
+                onPairCollar = onPairCollar,
+            )
         }
     }
 }

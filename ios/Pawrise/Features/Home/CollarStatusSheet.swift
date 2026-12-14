@@ -6,6 +6,8 @@ struct CollarStatusSheet: View {
     let batteryPercent: Int
 
     @State private var showsReplaceInfo = false
+    /// Chien sans collier (parcours quitté avant le collier) : association reprise (A17 à A20).
+    @State private var isPairing = false
 
     private var batteryState: HealthState { Self.batteryState(for: batteryPercent) }
 
@@ -25,8 +27,17 @@ struct CollarStatusSheet: View {
                     .foregroundStyle(Color.Pawrise.textMuted)
                     .frame(maxWidth: .infinity)
             }
-            Button("Remplacer le collier") { showsReplaceInfo = true }
+            Button(dog.collar == nil ? "Associer le collier" : "Remplacer le collier") {
+                if dog.collar == nil { isPairing = true } else { showsReplaceInfo = true }
+            }
                 .buttonStyle(MutedWideButtonStyle())
+                .fullScreenCover(isPresented: $isPairing) {
+                    AddDogFlowView(
+                        resumingCollarFor: dog,
+                        onFinish: { isPairing = false },
+                        onClose: { isPairing = false }
+                    )
+                }
                 .alert("Remplacer le collier", isPresented: $showsReplaceInfo) {
                     Button("OK", role: .cancel) {}
                 } message: {

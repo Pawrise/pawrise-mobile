@@ -84,11 +84,13 @@ fun CollarPairingRoute(
     petName: String,
     photo: PhotoChoice,
     onDone: () -> Unit,
+    /** « Retour » depuis « Associer le collier » : récapitulatif du profil (maquette) ou sortie. */
+    onBackFromIntro: () -> Unit = onDone,
     viewModel: CollarPairingViewModel = hiltViewModel(),
     scanner: @Composable (onQrCode: (String) -> Unit, modifier: Modifier) -> Unit = { onQr, m -> CameraQrScanner(onQr, m) },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val back = { if (!viewModel.back()) onDone() }
+    val back = { if (!viewModel.back()) onBackFromIntro() }
     BackHandler(onBack = back)
 
     // Maquette A17–A20 : en-tête 64 dp (« Collier Pawrise »), contenu, zone d'action de 80 dp.
