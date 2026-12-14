@@ -93,6 +93,9 @@ class PawriseUITestCase: XCTestCase {
         XCTAssertTrue(element.waitForExistence(timeout: 5), "Champ introuvable", file: file, line: line)
         guard element.elementType == .secureTextField else {
             element.tap()
+            // Sur un simulateur chargé (CI), le focus arrive plusieurs secondes après le toucher :
+            // on attend que le champ ait le clavier avant de saisir, au lieu de supposer qu'il l'a déjà.
+            waitForKeyboardFocus(element, file: file, line: line)
             element.typeText(text)
             return
         }
@@ -111,6 +114,13 @@ class PawriseUITestCase: XCTestCase {
             element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed))
         }
         XCTFail("Impossible de saisir le mot de passe", file: file, line: line)
+    }
+
+    /// Attend que `element` ait le focus clavier (pas de délai fixe : l'attente s'arrête dès qu'il l'a).
+    func waitForKeyboardFocus(_ element: XCUIElement, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: element)
+        let result = XCTWaiter().wait(for: [focused], timeout: timeout)
+        XCTAssertEqual(result, .completed, "Le champ n'a pas reçu le focus clavier après le toucher", file: file, line: line)
     }
 
     func snapshot(_ name: String) {
