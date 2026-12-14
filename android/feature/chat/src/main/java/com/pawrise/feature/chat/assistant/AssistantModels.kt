@@ -34,6 +34,8 @@ data class AssistantTurnRequest(
     @SerialName("user_message") val userMessage: String,
     val history: List<AssistantTurn>,
     @SerialName("alert_context") val alertContext: AssistantAlertContext? = null,
+    /** L'app remplace `{prenom}` par le prénom de l'utilisateur, qui n'est jamais envoyé (`OwnerNamePlaceholder`). */
+    @SerialName("owner_name_placeholder") val ownerNamePlaceholder: Boolean = true,
 )
 
 @Serializable
