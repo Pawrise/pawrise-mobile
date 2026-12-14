@@ -1,37 +1,206 @@
+# Le nom « CI » est écouté par notify.yml (alerte Discord sur main) : ne pas le changer.
 name: CI
 on:
   push:
     branches: [main]
-    paths: ["ios/**", ".github/workflows/ios-ci.yml"]
+    paths: ["ios/**", ".github/workflows/ios-ci.yml", ".github/scripts/ios-ui-shards.py"]
   pull_request:
-    paths: ["ios/**", ".github/workflows/ios-ci.yml"]
+    paths: ["ios/**", ".github/workflows/ios-ci.yml", ".github/scripts/ios-ui-shards.py"]
 
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Nombre de lots de tests d'interface lancés en parallèle (1 runner macOS chacun), après la compilation.
+  # Offre gratuite de l'organisation : 5 jobs macOS simultanés au plus, partagés avec les autres dépôts :
+  # 4 lots laissent une place, et chaque lot paie ~3-4 min fixes (simulateur neuf), donc plus de lots
+  # rapporte peu.
+  UI_SHARDS: 4
+  # Simulateur figé (même appareil que les captures d'écran faites jusqu'ici).
+  SIMULATOR: iPhone 17 Pro
+
 jobs:
-  ios:
-    name: iOS · build & tests
+  # 1. Compile une seule fois l'app et les deux cibles de test, puis transmet les produits aux lots.
+  build:
+    name: iOS · compilation
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 20
+    outputs:
+      shards: ${{ steps.shards.outputs.matrix }}
     defaults:
       run:
         working-directory: ios
     steps:
       - uses: actions/checkout@v4
 
-      - name: Choisir un simulateur iPhone
-        id: sim
-        run: |
-          UDID=$(xcrun simctl list devices available -j | jq -r '[.devices[] | .[] | select(.name | startswith("iPhone"))][0].udid')
-          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - name: Répartir les tests d'interface en lots
+        id: shards
+        working-directory: .
+        run: echo "matrix=$(python3 .github/scripts/ios-ui-shards.py ios/PawriseUITests "$UI_SHARDS")" >> "$GITHUB_OUTPUT"
 
-      - name: Tests
+      - name: Version de Xcode
+        id: xcode
+        run: |
+          xcodebuild -version
+          echo "version=$(xcodebuild -version | tr '\n' ' ' | sed 's/[^A-Za-z0-9.]/-/g')" >> "$GITHUB_OUTPUT"
+
+      # Paquets SPM (sources clonées) + DerivedData : les dépendances Google/PhoneNumberKit ne sont
+      # ni retéléchargées ni recompilées tant que Package.resolved et Xcode ne changent pas.
+      - name: Restaurer le cache SPM + DerivedData
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ios/SourcePackages
+            ios/DerivedData
+          key: ios-dd-v1-${{ steps.xcode.outputs.version }}-${{ hashFiles('ios/Pawrise.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ hashFiles('ios/Pawrise.xcodeproj/project.pbxproj') }}
+          restore-keys: |
+            ios-dd-v1-${{ steps.xcode.outputs.version }}-${{ hashFiles('ios/Pawrise.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
+
+      - name: Compiler pour les tests (build-for-testing)
         run: |
           set -o pipefail
-          xcodebuild test \
-            -project Pawrise.xcodeproj -scheme Pawrise \
+          rm -f DerivedData/Build/Products/*.xctestrun # un seul .xctestrun, celui de cette compilation
+          xcodebuild build-for-testing \
+            -project Pawrise.xcodeproj -scheme Pawrise -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData \
+            -clonedSourcePackagesDirPath SourcePackages \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
+            | xcbeautify --renderer github-actions
+
+      - name: Sauvegarder le cache SPM + DerivedData
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ios/SourcePackages
+            ios/DerivedData
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      # tar : l'artefact GitHub ne conserve pas les droits d'exécution des binaires.
+      - name: Empaqueter les produits de test
+        run: tar -C DerivedData/Build/Products -cf "$RUNNER_TEMP/products.tar" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}/products.tar
+          retention-days: 1
+          compression-level: 1
+
+  # 2. Les lots tournent en parallèle, chacun sur son runner et son simulateur, sans recompiler.
+  #    Essayés et abandonnés :
+  #    - compiler dans chaque lot pendant le démarrage du simulateur : sur 3 cœurs, la compilation passe
+  #      de 2,2 à 3-6 min (exécution 49274901453) ;
+  #    - lancer les lots en même temps que la compilation (attente de l'artefact) : quand les runners macOS
+  #      manquent, les lots occupent les places et la compilation ne démarre jamais (49294886655).
+  tests:
+    name: iOS · tests ${{ matrix.label }}
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.build.outputs.shards) }}
+    steps:
+      # Le démarrage du simulateur se fait pendant le téléchargement des produits.
+      - name: Démarrer le simulateur
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | jq -r --arg name "$SIMULATOR" '
+            [ .devices | to_entries[]
+              | select(.key | test("SimRuntime\\.iOS-"))
+              | (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | [(.a|tonumber), (.b|tonumber)]) as $v
+              | .value[] | select(.name == $name) | {v: $v, udid} ]
+            | sort_by(.v) | last | .udid // empty')
+          if [ -z "$UDID" ]; then
+            echo "::error::Simulateur « $SIMULATOR » introuvable"; xcrun simctl list devices available; exit 1
+          fi
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-test-products
+          path: ${{ runner.temp }}
+
+      - name: Déballer les produits de test
+        id: products
+        run: |
+          mkdir -p "$RUNNER_TEMP/Products"
+          tar -C "$RUNNER_TEMP/Products" -xf "$RUNNER_TEMP/products.tar"
+          echo "xctestrun=$(ls "$RUNNER_TEMP"/Products/*.xctestrun | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Attendre la fin du démarrage du simulateur
+        run: |
+          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
+          # Simulateur neuf : à la 1re saisie, iOS affiche « Speed up your typing by sliding your finger… »
+          # à la place du clavier, et les champs perdent le focus pendant les tests (49284354258, 49289108381).
+          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+          xcrun simctl spawn "${{ steps.sim.outputs.udid }}" defaults write com.apple.keyboard.preferences KeyboardContinuousPathEnabled -bool false
+
+      - name: Tests (sans recompiler)
+        run: |
+          set -o pipefail
+          # Captures d'écran au lieu d'une vidéo par test : l'enregistrement vidéo charge le simulateur
+          # (3 cœurs), qui finit par ne plus répondre à XCUITest (kAXErrorIPCTimeout, 49298104327).
+          XCTESTRUN="${{ steps.products.outputs.xctestrun }}"
+          for target in $(plutil -convert json -o - "$XCTESTRUN" | jq -r 'keys[] | select(startswith("__") | not)'); do
+            plutil -replace "$target.PreferredScreenCaptureFormat" -string screenshots "$XCTESTRUN"
+          done
+          # Pas de tests parallèles dans un lot : évite les clones du simulateur (démarrage en plus, mémoire).
+          # Garde-fou : un test bloqué échoue au bout de 7 min au lieu de consommer tout le job.
+          xcodebuild test-without-building \
+            -xctestrun "$XCTESTRUN" \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO | xcbeautify --renderer github-actions
+            -resultBundlePath "$RUNNER_TEMP/tests.xcresult" \
+            -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 420 \
+            -maximum-test-execution-time-allowance 600 \
+            ${{ matrix.only }} \
+            | xcbeautify --renderer github-actions
+
+      # Un identifiant -only-testing erroné ne fait pas échouer xcodebuild : on vérifie que tout a tourné.
+      - name: Vérifier que tous les tests du lot ont été lancés
+        run: |
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/tests.xcresult" --format json > "$RUNNER_TEMP/summary.json"
+          jq '{totalTestCount, passedTests, failedTests, skippedTests}' "$RUNNER_TEMP/summary.json"
+          total=$(jq '.totalTestCount' "$RUNNER_TEMP/summary.json")
+          expected=${{ matrix.count }}
+          if [ "${{ matrix.unit }}" = "true" ]; then expected=$((expected + 1)); fi
+          if [ "$total" -lt "$expected" ]; then
+            echo "::error::$total test(s) lancé(s), au moins $expected attendu(s) pour ce lot"; exit 1
+          fi
+
+      - name: Préparer le rapport (.xcresult) en cas d'échec
+        if: failure()
+        run: cd "$RUNNER_TEMP" && [ -d tests.xcresult ] && zip -qry tests.xcresult.zip tests.xcresult || true
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: xcresult-lot-${{ matrix.shard }}
+          path: ${{ runner.temp }}/tests.xcresult.zip
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # 3. Statut unique et stable « iOS · build & tests » (même nom qu'avant), vert seulement si tout est vert.
+  ios:
+    name: iOS · build & tests
+    needs: [build, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Résultat
+        run: |
+          echo "compilation : ${{ needs.build.result }} — tests : ${{ needs.tests.result }}"
+          [ "${{ needs.build.result }}" = success ] && [ "${{ needs.tests.result }}" = success ]
