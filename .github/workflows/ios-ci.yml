@@ -1,9 +1,8 @@
-# Le nom « CI » est écouté par notify.yml (alerte Discord sur main) : ne pas le changer.
+# Le nom « CI » est partagé avec ci.yml (Android) : garder le même nom de check.
+# Pas de déclenchement sur push vers main : la CI iOS a déjà tourné (verte) sur la PR avant le merge,
+# et les runners macOS gratuits sont rares. Conséquence : pas d'alerte Discord iOS sur main (notify.yml).
 name: CI
 on:
-  push:
-    branches: [main]
-    paths: ["ios/**", ".github/workflows/ios-ci.yml", ".github/scripts/ios-ui-shards.py"]
   pull_request:
     paths: ["ios/**", ".github/workflows/ios-ci.yml", ".github/scripts/ios-ui-shards.py"]
 
