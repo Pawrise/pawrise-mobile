@@ -19,20 +19,21 @@ UI_TARGET = "PawriseUITests"
 UNIT_TARGET = "PawriseTests"
 DEFAULT_SECONDS = 120
 
-# Durées observées (s) sur macos-26 ; à ajuster si un test change beaucoup.
+# Durées observées (s) sur macos-26, moyenne de deux exécutions du 2026-12-14 (main 49260223091,
+# PR 49264636462) ; elles varient beaucoup d'un runner à l'autre (jusqu'à ×3). À ajuster au besoin.
 KNOWN_SECONDS = {
-    "AlertScreenCaptureUITests/testCaptureAlertHealthScreens": 180,
-    "OnboardingJourneyUITests/testPrivacyToggleThenDeleteAccount": 230,
-    "OnboardingJourneyUITests/testSignupThroughCollarToHealthDashboard": 130,
-    "OnboardingJourneyUITests/testDemoAccountChatsWithAssistant": 45,
-    "OnboardingJourneyUITests/testSignupFormValidationPhoneAndPasswordVisibility": 70,
-    "OnboardingJourneyUITests/testLoginButtonDisabledUntilValidAndPasswordVisibility": 35,
+    "AlertScreenCaptureUITests/testCaptureAlertHealthScreens": 185,
+    "OnboardingJourneyUITests/testPrivacyToggleThenDeleteAccount": 145,
+    "OnboardingJourneyUITests/testSignupThroughCollarToHealthDashboard": 200,
+    "OnboardingJourneyUITests/testDemoAccountChatsWithAssistant": 80,
+    "OnboardingJourneyUITests/testSignupFormValidationPhoneAndPasswordVisibility": 120,
+    "OnboardingJourneyUITests/testLoginButtonDisabledUntilValidAndPasswordVisibility": 95,
     "ScreenCaptureUITests/testCaptureChatScreens": 120,
-    "ScreenCaptureUITests/testCaptureHealthScreens": 80,
-    "ScreenCaptureUITests/testCaptureLoginScreen": 27,
-    "ScreenCaptureUITests/testCaptureOnboardingScreens": 136,
-    "ScreenCaptureUITests/testCaptureSettingsScreen": 52,
-    "ScreenCaptureUITests/testCaptureSignupScreen": 33,
+    "ScreenCaptureUITests/testCaptureHealthScreens": 125,
+    "ScreenCaptureUITests/testCaptureLoginScreen": 35,
+    "ScreenCaptureUITests/testCaptureOnboardingScreens": 125,
+    "ScreenCaptureUITests/testCaptureSettingsScreen": 55,
+    "ScreenCaptureUITests/testCaptureSignupScreen": 40,
 }
 
 CLASS_RE = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|internal|open|final)\s+)*class\s+(\w+)\s*:")

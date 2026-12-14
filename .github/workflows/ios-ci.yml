@@ -12,30 +12,60 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Nombre de lots de tests d'interface lancés en parallèle (1 runner macOS chacun).
-  # Offre gratuite de l'organisation : 5 jobs macOS simultanés au plus (compilation + lots).
-  UI_SHARDS: 4
   # Simulateur figé (même appareil que les captures d'écran faites jusqu'ici).
   SIMULATOR: iPhone 17 Pro
 
 jobs:
-  # 1. Compile une seule fois l'app et les deux cibles de test, puis transmet les produits aux lots.
-  build:
-    name: iOS · compilation
-    runs-on: macos-26
-    timeout-minutes: 20
+  # 1. Répartit les tests d'interface en lots de durée comparable (quelques secondes, runner Linux).
+  plan:
+    name: iOS · répartition des tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       shards: ${{ steps.shards.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/scripts
+            ios/PawriseUITests
+      # 5 lots = 5 runners macOS, le maximum simultané de l'offre gratuite de l'organisation.
+      - id: shards
+        run: echo "matrix=$(python3 .github/scripts/ios-ui-shards.py ios/PawriseUITests 5)" >> "$GITHUB_OUTPUT"
+
+  # 2. Chaque lot compile (cache SPM + DerivedData) pendant que son simulateur démarre, puis lance ses tests.
+  #    Compiler dans chaque lot coûte moins cher en temps que compiler une fois puis transmettre un
+  #    artefact : la compilation recouvre le démarrage du simulateur, et il n'y a plus d'attente entre jobs.
+  tests:
+    name: iOS · tests ${{ matrix.label }}
+    needs: plan
+    runs-on: macos-26
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.shards) }}
     defaults:
       run:
         working-directory: ios
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Répartir les tests d'interface en lots
-        id: shards
+      - name: Démarrer le simulateur (en arrière-plan)
+        id: sim
         working-directory: .
-        run: echo "matrix=$(python3 .github/scripts/ios-ui-shards.py ios/PawriseUITests "$UI_SHARDS")" >> "$GITHUB_OUTPUT"
+        run: |
+          UDID=$(xcrun simctl list devices available -j | jq -r --arg name "$SIMULATOR" '
+            [ .devices | to_entries[]
+              | select(.key | test("SimRuntime\\.iOS-"))
+              | (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | [(.a|tonumber), (.b|tonumber)]) as $v
+              | .value[] | select(.name == $name) | {v: $v, udid} ]
+            | sort_by(.v) | last | .udid // empty')
+          if [ -z "$UDID" ]; then
+            echo "::error::Simulateur « $SIMULATOR » introuvable"; xcrun simctl list devices available; exit 1
+          fi
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID"
+
+      - uses: actions/checkout@v4
 
       - name: Version de Xcode
         id: xcode
@@ -71,65 +101,17 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
             | xcbeautify --renderer github-actions
+          echo "XCTESTRUN=$(find "$PWD/DerivedData/Build/Products" -maxdepth 1 -name '*.xctestrun' | head -1)" >> "$GITHUB_ENV"
 
+      # Un seul lot enregistre le cache (évite cinq envois identiques en parallèle).
       - name: Sauvegarder le cache SPM + DerivedData
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: matrix.shard == 1 && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             ios/SourcePackages
             ios/DerivedData
           key: ${{ steps.cache.outputs.cache-primary-key }}
-
-      # tar : l'artefact GitHub ne conserve pas les droits d'exécution des binaires.
-      - name: Empaqueter les produits de test
-        run: tar -C DerivedData/Build/Products -cf "$RUNNER_TEMP/products.tar" .
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ios-test-products
-          path: ${{ runner.temp }}/products.tar
-          retention-days: 1
-          compression-level: 1
-
-  # 2. Les lots tournent en parallèle, chacun sur son runner et son simulateur, sans recompiler.
-  tests:
-    name: iOS · tests ${{ matrix.label }}
-    needs: build
-    runs-on: macos-26
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.build.outputs.shards) }}
-    steps:
-      # Le démarrage du simulateur se fait pendant le téléchargement des produits.
-      - name: Démarrer le simulateur
-        id: sim
-        run: |
-          UDID=$(xcrun simctl list devices available -j | jq -r --arg name "$SIMULATOR" '
-            [ .devices | to_entries[]
-              | select(.key | test("SimRuntime\\.iOS-"))
-              | (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | [(.a|tonumber), (.b|tonumber)]) as $v
-              | .value[] | select(.name == $name) | {v: $v, udid} ]
-            | sort_by(.v) | last | .udid // empty')
-          if [ -z "$UDID" ]; then
-            echo "::error::Simulateur « $SIMULATOR » introuvable"; xcrun simctl list devices available; exit 1
-          fi
-          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-          xcrun simctl boot "$UDID"
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: ios-test-products
-          path: ${{ runner.temp }}
-
-      - name: Déballer les produits de test
-        id: products
-        run: |
-          mkdir -p "$RUNNER_TEMP/Products"
-          tar -C "$RUNNER_TEMP/Products" -xf "$RUNNER_TEMP/products.tar"
-          echo "xctestrun=$(ls "$RUNNER_TEMP"/Products/*.xctestrun | head -1)" >> "$GITHUB_OUTPUT"
 
       - name: Attendre la fin du démarrage du simulateur
         run: xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b
@@ -140,7 +122,7 @@ jobs:
           # Pas de tests parallèles dans un lot : évite les clones du simulateur (démarrage en plus, mémoire).
           # Garde-fou : un test bloqué échoue au bout de 7 min au lieu de consommer tout le job.
           xcodebuild test-without-building \
-            -xctestrun "${{ steps.products.outputs.xctestrun }}" \
+            -xctestrun "$XCTESTRUN" \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -resultBundlePath "$RUNNER_TEMP/tests.xcresult" \
             -parallel-testing-enabled NO \
@@ -177,12 +159,12 @@ jobs:
   # 3. Statut unique et stable « iOS · build & tests » (même nom qu'avant), vert seulement si tout est vert.
   ios:
     name: iOS · build & tests
-    needs: [build, tests]
+    needs: [plan, tests]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Résultat
         run: |
-          echo "compilation : ${{ needs.build.result }} — tests : ${{ needs.tests.result }}"
-          [ "${{ needs.build.result }}" = success ] && [ "${{ needs.tests.result }}" = success ]
+          echo "répartition : ${{ needs.plan.result }} — tests : ${{ needs.tests.result }}"
+          [ "${{ needs.plan.result }}" = success ] && [ "${{ needs.tests.result }}" = success ]
