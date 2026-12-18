@@ -48,7 +48,7 @@ jobs:
       # ni retéléchargées ni recompilées tant que Package.resolved et Xcode ne changent pas.
       - name: Restaurer le cache SPM + DerivedData
         id: cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ios/SourcePackages
@@ -75,7 +75,7 @@ jobs:
 
       - name: Sauvegarder le cache SPM + DerivedData
         if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ios/SourcePackages
