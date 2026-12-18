@@ -86,7 +86,7 @@ jobs:
       - name: Empaqueter les produits de test
         run: tar -C DerivedData/Build/Products -cf "$RUNNER_TEMP/products.tar" .
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ios-test-products
           path: ${{ runner.temp }}/products.tar
@@ -183,7 +183,7 @@ jobs:
         if: failure()
         run: cd "$RUNNER_TEMP" && [ -d tests.xcresult ] && zip -qry tests.xcresult.zip tests.xcresult || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: xcresult-lot-${{ matrix.shard }}
