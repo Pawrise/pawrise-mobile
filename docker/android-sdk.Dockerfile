@@ -1,6 +1,6 @@
 # Image de build Android : JDK 21 + SDK (cmdline-tools, platform 37, build-tools 36, défaut d'AGP 9.5).
 # Sert au build reproductible en local (`docker compose run --rm android ./gradlew …`) et en CI.
-FROM eclipse-temurin:21-jdk-noble
+FROM eclipse-temurin:24-jdk-noble
 
 ARG CMDLINE_TOOLS_VERSION=16111833
 ARG ANDROID_PLATFORM=android-37.0
